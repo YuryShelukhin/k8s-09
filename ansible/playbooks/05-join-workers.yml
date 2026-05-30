@@ -1,0 +1,46 @@
+---
+- name: Join worker nodes
+  hosts: workers_group
+  become: yes
+  tasks:
+    - name: Get join command from master
+      slurp:
+        src: /tmp/join-command.sh
+      register: join_command_encoded
+      delegate_to: "{{ groups['master_group'][0] }}"
+      
+    - name: Decode join command
+      set_fact:
+        join_command: "{{ join_command_encoded.content | b64decode }}"
+        
+    - name: Reset kubeadm on worker (clean previous)
+      command: kubeadm reset -f
+      ignore_errors: yes
+      
+    - name: Remove old kubernetes directories on worker
+      file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - /etc/kubernetes
+        - /var/lib/kubelet
+        - /etc/cni/net.d
+        
+    - name: Create kubelet config file on worker
+      copy:
+        content: |
+          apiVersion: kubelet.config.k8s.io/v1beta1
+          kind: KubeletConfiguration
+          cgroupDriver: systemd
+          containerRuntimeEndpoint: unix:///var/run/containerd/containerd.sock
+        dest: /var/lib/kubelet/config.yaml
+        mode: '0644'
+        
+    - name: Join cluster
+      command: "{{ join_command }}"
+      register: join_result
+      failed_when: join_result.rc != 0 and "already joined" not in join_result.stderr
+      
+    - name: Wait for node to be ready
+      pause:
+        seconds: 30

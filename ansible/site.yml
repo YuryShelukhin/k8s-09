@@ -1,0 +1,6 @@
+---
+- import_playbook: playbooks/01-prepare.yml
+- import_playbook: playbooks/02-install-containerd.yml
+- import_playbook: playbooks/03-install-k8s.yml
+- import_playbook: playbooks/04-init-master.yml
+- import_playbook: playbooks/05-join-workers.yml
