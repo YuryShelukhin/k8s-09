@@ -1,0 +1,17 @@
+---
+# Keepalived отключён: VIP 192.168.30.100 обеспечивается Yandex Internal NLB (terraform).
+# Keepalived VRRP не работает в Yandex VPC — SDN не доставляет пакеты на floating IP.
+- name: Disable keepalived (VIP managed by NLB)
+  hosts: masters
+  become: yes
+  tasks:
+    - name: Stop and disable keepalived
+      systemd:
+        name: keepalived
+        state: stopped
+        enabled: no
+      ignore_errors: yes
+
+    - name: Remove VIP from interface if present
+      shell: ip addr del 192.168.30.100/24 dev eth0 2>/dev/null || true
+      changed_when: false

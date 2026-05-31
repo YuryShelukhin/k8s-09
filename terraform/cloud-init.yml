@@ -1,0 +1,14 @@
+#cloud-config
+package_update: true
+packages:
+  - ansible
+  - python3-pip
+  - git
+
+runcmd:
+  - mkdir -p /home/ubuntu/.ssh
+  - echo '${ssh_public_key}' >> /home/ubuntu/.ssh/authorized_keys
+  - chmod 700 /home/ubuntu/.ssh
+  - chmod 600 /home/ubuntu/.ssh/authorized_keys
+  - mkdir -p /opt/ansible/playbooks
+  - chown -R ubuntu:ubuntu /opt/ansible

@@ -1,0 +1,175 @@
+---
+- name: Reset and prepare masters
+  hosts: masters
+  become: yes
+  vars:
+    first_master: "{{ groups['masters'][0] }}"
+
+  tasks:
+    - name: Reset kubeadm
+      command: kubeadm reset -f
+      ignore_errors: yes
+
+    - name: Remove old kubernetes directories
+      file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - /etc/kubernetes
+        - /var/lib/kubelet
+        - /etc/cni/net.d
+        - /var/lib/etcd
+
+    - name: Create kubelet config directory
+      file:
+        path: /var/lib/kubelet
+        state: directory
+        mode: "0755"
+
+    - name: Create kubelet config file
+      copy:
+        content: |
+          apiVersion: kubelet.config.k8s.io/v1beta1
+          kind: KubeletConfiguration
+          cgroupDriver: systemd
+          containerRuntimeEndpoint: unix:///var/run/containerd/containerd.sock
+        dest: /var/lib/kubelet/config.yaml
+        mode: "0644"
+
+    - name: Ensure containerd is running
+      systemd:
+        name: containerd
+        state: started
+        enabled: yes
+
+    - name: Stop kubelet on secondary masters until join
+      systemd:
+        name: kubelet
+        state: stopped
+        enabled: yes
+      when: inventory_hostname != first_master
+
+- name: Initialize first control plane node
+  hosts: "{{ groups['masters'][0] }}"
+  become: yes
+  vars:
+    virtual_ip: "192.168.30.100"
+
+  tasks:
+    - name: Restart containerd
+      systemd:
+        name: containerd
+        state: restarted
+        daemon_reload: yes
+
+    - name: Wait for containerd socket
+      wait_for:
+        path: /var/run/containerd/containerd.sock
+        timeout: 60
+
+    - name: Verify containerd CRI
+      shell: crictl info >/dev/null
+      register: cri_check
+      until: cri_check.rc == 0
+      retries: 10
+      delay: 3
+
+    - name: Start kubelet on first master
+      systemd:
+        name: kubelet
+        state: restarted
+        enabled: yes
+        daemon_reload: yes
+
+    - name: Initialize cluster
+      command: >
+        kubeadm init
+        --control-plane-endpoint={{ virtual_ip }}:6443
+        --upload-certs
+        --pod-network-cidr=10.244.0.0/16
+        --ignore-preflight-errors=Swap
+      register: init_output
+      timeout: 900
+      failed_when: >
+        init_output.rc != 0 and
+        'All control plane components are healthy' not in init_output.stdout
+
+    - name: Install kube-proxy addon
+      command: kubeadm init phase addon kube-proxy
+      environment:
+        KUBECONFIG: /etc/kubernetes/admin.conf
+      retries: 5
+      delay: 10
+      register: kube_proxy_result
+      until: kube_proxy_result.rc == 0
+
+    - name: Get certificate key
+      shell: kubeadm init phase upload-certs --upload-certs 2>/dev/null | tail -1
+      register: cert_key_output
+
+    - name: Create join commands
+      shell: kubeadm token create --print-join-command
+      register: worker_join_output
+
+    - name: Save join scripts
+      copy:
+        content: "{{ item.content }}"
+        dest: "{{ item.dest }}"
+        mode: "0755"
+      loop:
+        - content: "{{ worker_join_output.stdout }} --control-plane --certificate-key {{ cert_key_output.stdout }}"
+          dest: /tmp/master-join.sh
+        - content: "{{ worker_join_output.stdout }}"
+          dest: /tmp/worker-join.sh
+
+    - name: Setup kubectl for ubuntu user
+      shell: |
+        mkdir -p /home/ubuntu/.kube
+        cp /etc/kubernetes/admin.conf /home/ubuntu/.kube/config
+        chown -R ubuntu:ubuntu /home/ubuntu/.kube
+
+    - name: Wait for API server
+      uri:
+        url: "https://{{ virtual_ip }}:6443/healthz"
+        validate_certs: no
+        status_code: 200
+      register: api_health
+      until: api_health.status == 200
+      retries: 30
+      delay: 5
+
+- name: Join additional control plane nodes
+  hosts: masters
+  become: yes
+  serial: 1
+  vars:
+    first_master: "{{ groups['masters'][0] }}"
+
+  tasks:
+    - name: Fetch master join script
+      slurp:
+        src: /tmp/master-join.sh
+      register: master_join_script
+      delegate_to: "{{ first_master }}"
+      when: inventory_hostname != first_master
+
+    - name: Install master join script
+      copy:
+        content: "{{ master_join_script.content | b64decode | trim }}"
+        dest: /tmp/master-join.sh
+        mode: "0755"
+      when: inventory_hostname != first_master
+
+    - name: Join control plane node
+      shell: bash /tmp/master-join.sh
+      when: inventory_hostname != first_master
+      timeout: 600
+
+- name: Install CNI after all masters joined
+  hosts: "{{ groups['masters'][0] }}"
+  become: yes
+  tasks:
+    - name: Install Flannel
+      shell: kubectl apply -f https://github.com/flannel-io/flannel/releases/latest/download/kube-flannel.yml
+      environment:
+        KUBECONFIG: /etc/kubernetes/admin.conf

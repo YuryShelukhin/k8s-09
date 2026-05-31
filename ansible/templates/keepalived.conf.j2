@@ -1,0 +1,26 @@
+global_defs {
+    router_id LVS_DEVEL
+}
+
+vrrp_instance VI_1 {
+    state BACKUP
+    interface {{ interface }}
+    virtual_router_id 51
+    priority {{ priority }}
+    advert_int 1
+    authentication {
+        auth_type PASS
+        auth_pass k8s_ha_vrrp
+    }
+    unicast_src_ip {{ ansible_host }}
+    unicast_peer {
+{% for host in groups['masters'] %}
+{% if host != inventory_hostname %}
+        {{ hostvars[host]['ansible_host'] }}
+{% endif %}
+{% endfor %}
+    }
+    virtual_ipaddress {
+        {{ virtual_ip }}/24
+    }
+}

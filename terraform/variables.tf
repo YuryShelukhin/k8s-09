@@ -32,30 +32,32 @@ variable "ssh_private_key_path" {
   default     = "../secrets/ssh-key"
 }
 
-variable "instances" {
-  description = "Instance configuration"
+variable "master_config" {
+  description = "Master node configuration"
   type = object({
-    master = object({
-      cores  = number
-      memory = number
-    })
-    workers = object({
-      count       = number
-      name_prefix = string
-      cores       = number
-      memory      = number
-    })
+    cores  = number
+    memory = number
   })
   default = {
-    master = {
-      cores  = 2
-      memory = 4
-    }
-    workers = {
-      count       = 4
-      name_prefix = "k8s-worker"
-      cores       = 2
-      memory      = 4
-    }
+    cores  = 2
+    memory = 4
   }
+}
+
+variable "worker_config" {
+  description = "Worker node configuration"
+  type = object({
+    cores  = number
+    memory = number
+  })
+  default = {
+    cores  = 2
+    memory = 4
+  }
+}
+
+variable "worker_count" {
+  description = "Number of worker nodes"
+  type        = number
+  default     = 4
 }

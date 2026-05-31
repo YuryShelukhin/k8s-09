@@ -20,14 +20,10 @@
         repo: "deb https://download.docker.com/linux/ubuntu jammy stable"
         state: present
         
-    - name: Update apt cache
-      apt:
-        update_cache: yes
-        
     - name: Install containerd
       apt:
         name: containerd.io
-        state: present
+        update_cache: yes
         
     - name: Create containerd config directory
       file:
@@ -40,13 +36,13 @@
       args:
         creates: /etc/containerd/config.toml
         
-    - name: Enable systemd cgroup in containerd config
+    - name: Enable systemd cgroup
       replace:
         path: /etc/containerd/config.toml
         regexp: 'SystemdCgroup = false'
         replace: 'SystemdCgroup = true'
         
-    - name: Ensure CRI plugin is enabled
+    - name: Enable CRI plugin
       lineinfile:
         path: /etc/containerd/config.toml
         regexp: 'disabled_plugins = \["cri"\]'

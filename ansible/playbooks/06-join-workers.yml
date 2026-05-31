@@ -1,0 +1,15 @@
+---
+- name: Join worker nodes
+  hosts: workers
+  become: yes
+  tasks:
+    - name: Get join command from first master
+      slurp:
+        src: /tmp/worker-join.sh
+      register: join_cmd
+      delegate_to: "{{ groups['masters'][0] }}"
+
+    - name: Decode and join
+      shell: "{{ join_cmd.content | b64decode | trim }}"
+      register: join_result
+      failed_when: join_result.rc != 0 and "already a member" not in join_result.stderr and "already joined" not in join_result.stderr
